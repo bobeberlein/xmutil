@@ -475,13 +475,10 @@ void ExpressionTable::TransformLegacy() {
 
 void ExpressionLookup::OutputComputable(ContextInfo *info) {
   if (pExpressionVariable) {
-    // curious that Claude believes the below
-    // WRONG  Applying a named graphical function to an input is written as direct
-    // WRONG  application -- "table(input)" -- in both XMILE and Vensim. (The XMILE
-    // WRONG  reader also accepts the explicit "LOOKUP(table, input)" spelling some
-    // WRONG  producers emit; both parse back to this node.) The only consumer of
-    // WRONG  this path is the XMILE writer; the MDL writer renders lookups through
-    // WRONG  MDLGenerator::RenderTableLike.
+    // XMILE applies a named graphical function with LOOKUP(table, input). Vensim
+    // writes the same thing as table(input), but the .mdl writer does not come
+    // through here; it renders lookups in MDLGenerator::RenderTableLike. The XMILE
+    // reader accepts both spellings and parses either one back to this node.
     *info << "LOOKUP(";
     pExpressionVariable->OutputComputable(info);
     *info << ", ";

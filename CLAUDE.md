@@ -1,6 +1,6 @@
 # xmutil
 
-Last verified: 2026-10-08
+Last verified: 2026-12-28
 
 C++ tool that converts system-dynamics models between formats: Vensim `.mdl`,
 Dynamo `.dyn`, XMILE (`.xmile` / `.stmx`) and Powersim Studio `.sip` in; XMILE
@@ -49,7 +49,8 @@ CLI binary `XMUtil`, plus a WASM build and (optionally) a Qt UI.
 - CLI smoke round-trip (xmile): `bash test/cli_xmile_roundtrip.sh`
 - Format: `./format.sh` (clang-format in place; run before committing).
   Generated `*.tab.{cpp,hpp}` are excluded via `find -not -name` so the
-  filter works under BSD `find` on macOS too.
+  filter works under BSD `find` on macOS too. On Windows `clang-format` is
+  usually not on PATH; Visual Studio ships one in `VC/Tools/Llvm/x64/bin`.
 - Binary is at `out/Debug/XMUtil`; `out/Release/` mirrors it.
 
 ### Windows / Visual Studio
@@ -79,12 +80,23 @@ CLI binary `XMUtil`, plus a WASM build and (optionally) a Qt UI.
   extension picks the format (`.mdl` -> Vensim, `.xmile`/`.stmx` -> XMILE), and
   `--to-mdl` with an XMILE output name is an error. With `--stdio` the output
   path still applies.
-- `--stdio` reads stdin / writes stdout; `--sectors`, `--names`/`--no-names`
-  as before. Input format is chosen by file extension (case-insensitive):
+- `--longnames` renames variables to their documentation text when it is short
+  enough (the default for Dynamo); `--shortnames` keeps the names as written
+  (the default for Vensim). Neither affects XMILE input.
+- XMILE structure for Vensim/Dynamo input: `--sectors` (one model with sectors
+  instead of modules), `--no-views` (ignore sketch views, so groups set the
+  modules), `--flat` (one model, ignoring views and groups),
+  `--dynamo-sections` (numbered banners become module N with sectors),
+  `--section-modules` (the same, with nested modules instead of sectors).
+- `--stdio` reads stdin / writes stdout. `--want-complete` is accepted and does
+  nothing. Input format is chosen by file extension (case-insensitive):
   `.dyn` -> Dynamo, `.xmile` or `.stmx` -> XMILE, `.sip` -> Powersim, else
   Vensim. Under `--stdio` XMILE and `.sip` are sniffed from the content.
 
 ## Project Structure
+- `README.md` (usage, builds), `VensimToXMILE.md` and `XMILEtoVensim.md` (how
+  each translation works, for users). Update the matching guide when a change
+  alters what a conversion writes or loses.
 - `src/` - engine + tools. `Main.cpp` is the CLI entry; `XMUtil.{h,cpp}` holds
   the `extern "C"` conversion entry points: `convert_mdl_to_xmile`,
   `convert_to_mdl` (Vensim/Dynamo in), and `convert_xmile_to_xmile`,
@@ -134,7 +146,8 @@ minimal self-registering harness (`test/TestHarness.{h,cpp}`: `TEST(name)`,
 The suite is organized by direction: `test/mdl/` covers the .mdl writer and
 shares `ModelComparator` / `RoundTrip` helpers; `test/xmile/` covers the
 XMILE reader (round-trips XMILE -> Model -> XMILE/MDL, with the helpers in
-`test/xmile/RoundTrip.{h,cpp}`). Fixtures the tests load from disk resolve
+`test/xmile/RoundTrip.{h,cpp}`); `test/powersim/` covers the `.sip` reader.
+Fixtures the tests load from disk resolve
 via the `XMUTIL_SRC_ROOT` define (set to `CMAKE_CURRENT_SOURCE_DIR`).
 
 Real model fixtures live under `test/fixtures/` (byte-identical vendored
