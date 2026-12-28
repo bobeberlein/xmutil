@@ -24,6 +24,11 @@ public:
   int Position(void) {
     return iCurPos - iLineStart;
   }
+  // The source line holding the current position, whitespace collapsed and
+  // cut to a readable length, and its line number counting CR-only, LF and
+  // CRLF breaks alike (LineNumber counts LFs only, so old Mac files are all
+  // "line 1").
+  std::string CurrentLineText(int *line) const;
   std::string GetComment(const char *tok);
   // The documentation of the group banner just returned as VPTT_groupstar.
   const std::string &GroupComment() const {
@@ -51,6 +56,12 @@ public:
 
 private:
   bool bUnchangeable = false;
+  // The symbol after a macro keyword is the macro's name, which the parser
+  // may rename (VensimParse::MacroHeaderName).
+  bool bMacroNameNext = false;
+  // The name half of an old-style `MACRO name(` token, returned next.
+  std::string sPendingSymbol;
+  int OldStyleMacroKeyword(void);
   char GetNextChar(bool store);
   void PushBack(char c, bool store);
   void SyncBuffers(void);

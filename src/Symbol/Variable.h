@@ -144,7 +144,7 @@ public:
       vEquations.push_back(eq);
   }
   virtual Equation *GetEquation(int pos) {
-    return vEquations[pos];
+    return pos >= 0 && static_cast<size_t>(pos) < vEquations.size() ? vEquations[pos] : NULL;
   }
   virtual std::vector<Equation *> GetAllEquations() {
     return vEquations;
@@ -255,8 +255,10 @@ public:
   }
   // passthrough calls - many of these are virtual in VariableContent or passed through to yet another class
   void AddEq(Equation *eq, bool init = false);
+  // NULL for a variable with no content: one that is referenced but never
+  // defined (a model using TIME STEP without a .Control section).
   inline Equation *GetEquation(int pos) {
-    return pVariableContent->GetEquation(pos);
+    return pVariableContent ? pVariableContent->GetEquation(pos) : NULL;
   }
   std::vector<Equation *> GetAllEquations() {
     return pVariableContent ? pVariableContent->GetAllEquations() : std::vector<Equation *>();

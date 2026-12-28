@@ -20,8 +20,13 @@ VensimLex::~VensimLex() {
 void VensimLex::Initialize(const char *content, off_t length) {
   ucContent = content;
   iFileLength = length;
+  // DOS-era files end with a Ctrl-Z end-of-file mark, which is not content.
+  while (iFileLength > 0 && content[iFileLength - 1] == '\x1a')
+    iFileLength--;
   iLineStart = iCurPos = 0;
   iLineNumber = 1;
+  bMacroNameNext = false;
+  sPendingSymbol.clear();
   GetReady();
 }
 int VensimLex::GetEndToken(void) {
@@ -37,7 +42,24 @@ std::string *VensimLex::CurToken() {
 }
 
 int VensimLex::yylex() {
-  int toktype = NextToken();
+  int toktype;
+  if (!sPendingSymbol.empty()) {
+    sToken = sPendingSymbol;
+    sPendingSymbol.clear();
+    toktype = VPTT_symbol;
+  } else {
+    toktype = NextToken();
+    if (toktype == VPTT_symbol && !bInUnits)
+      toktype = OldStyleMacroKeyword();
+  }
+  if (toktype == VPTT_macro) {
+    bMacroNameNext = true;
+    return toktype;
+  }
+  if (toktype == VPTT_symbol && bMacroNameNext && !bInUnits) {
+    bMacroNameNext = false;
+    sToken = VPObject->MacroHeaderName(sToken);
+  }
   switch (toktype) {
   case VPTT_literal:
     vpyylval.lit = sToken.c_str();
@@ -76,6 +98,67 @@ int VensimLex::yylex() {
     break;
   }
   return toktype;
+}
+
+std::string VensimLex::CurrentLineText(int *line) const {
+  off_t pos = iCurPos > iFileLength ? iFileLength : iCurPos;
+  if (pos > 0)
+    pos--;  // the character just read
+  int count = 1;
+  off_t start = 0;
+  for (off_t i = 0; i < pos; i++) {
+    if (ucContent[i] == '\n' || (ucContent[i] == '\r' && (i + 1 >= iFileLength || ucContent[i + 1] != '\n'))) {
+      count++;
+      start = i + 1;
+    }
+  }
+  off_t end = pos;
+  while (end < iFileLength && ucContent[end] != '\r' && ucContent[end] != '\n')
+    end++;
+  std::string text;
+  for (off_t i = start; i < end; i++) {
+    char c = ucContent[i] == '\t' ? ' ' : ucContent[i];
+    if (c == ' ' && (text.empty() || text.back() == ' '))
+      continue;
+    text.push_back(c);
+  }
+  while (!text.empty() && text.back() == ' ')
+    text.pop_back();
+  if (text.size() > 160)
+    text = text.substr(0, 157) + "...";
+  if (line)
+    *line = count;
+  return text;
+}
+
+// Vensim's DOS-era files write a macro as `MACRO name(args)` ... `END_OF_MACRO`
+// with no colons. Names may hold spaces, so `MACRO TREND` arrives as one
+// symbol; it is a macro header only when a '(' follows, and the name half is
+// handed back as the next token.
+int VensimLex::OldStyleMacroKeyword() {
+  std::string folded;
+  for (char t : sToken) {
+    char f = (t == '_' || t == '\t') ? ' ' : static_cast<char>(toupper(static_cast<unsigned char>(t)));
+    if (f == ' ' && (folded.empty() || folded.back() == ' '))
+      continue;
+    folded.push_back(f);
+  }
+  if (folded == "END OF MACRO")
+    return VPTT_end_of_macro;
+  if (folded.size() <= 6 || folded.compare(0, 6, "MACRO ") != 0)
+    return VPTT_symbol;
+  char c;
+  while ((c = GetNextChar(false)) == ' ' || c == '\t' || c == '\r' || c == '\n')
+    ;
+  if (c)
+    PushBack(c, false);
+  if (c != '(')
+    return VPTT_symbol;
+  size_t start = 5;  // past "MACRO"
+  while (start < sToken.size() && (sToken[start] == ' ' || sToken[start] == '_' || sToken[start] == '\t'))
+    start++;
+  sPendingSymbol = sToken.substr(start);
+  return VPTT_macro;
 }
 
 void VensimLex::GetDigits() {
@@ -179,14 +262,32 @@ int VensimLex::NextToken()  // also sets token type
       // folded, and real names carry both -- "C-ROADS", ".Physics.Forcing").
       // The name is the whole line: group names may hold spaces
       // ("Financial Results"), which used to cut it at the first one.
-      while (c && c != '\r' && c != '\n' && c != '*') {
-        this->sToken.push_back(c);
-        c = GetNextChar(false);
+      if (c == '*') {
+        // Old models box the name between the bars, "**   name   **" lines
+        // (EconDyn's "N342JF1.FOR_VAR"): the name is the first line with more
+        // than stars, and the closing bar ends at its '~'.
+        while (c && c != '~' && c != '|') {
+          std::string line;
+          while (c && c != '\r' && c != '\n' && c != '~' && c != '|') {
+            line.push_back(c);
+            c = GetNextChar(false);
+          }
+          size_t first = line.find_first_not_of("* \t");
+          if (first != std::string::npos && sToken.empty())
+            sToken = line.substr(first, line.find_last_not_of("* \t") - first + 1);
+          while (c == '\r' || c == '\n')
+            c = GetNextChar(false);
+        }
+      } else {
+        while (c && c != '\r' && c != '\n' && c != '*') {
+          this->sToken.push_back(c);
+          c = GetNextChar(false);
+        }
+        while (!sToken.empty() && (sToken.back() == ' ' || sToken.back() == '\t'))
+          sToken.pop_back();
+        while (c && c != '*' && c != '|')
+          c = GetNextChar(false);
       }
-      while (!sToken.empty() && (sToken.back() == ' ' || sToken.back() == '\t'))
-        sToken.pop_back();
-      while (c && c != '*' && c != '|')
-        c = GetNextChar(false);
       while (c == '*')
         c = GetNextChar(false);
       // What sits between the closing bar's '~' and the '|' is the group's
@@ -323,7 +424,9 @@ int VensimLex::NextToken()  // also sets token type
     MarkPosition();
     while ((c = GetNextChar(false))) {
       len++;
-      if (len > 1028)
+      // A bound keeps a stray '{' from swallowing the rest of the model, but
+      // old models open with long notes (EconDyn's run to about 11K).
+      if (len > 65536)
         break;  // excessive comments not considered valid
       if (c == '}') {
         nesting--;

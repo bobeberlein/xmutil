@@ -13,7 +13,7 @@ Symbol::Symbol(SymbolNameSpace *sns, const std::string &name) : SymbolTableBase(
   pSubranges = NULL;
   // insert into the name space sns if it has a name - empty get special treatment
   if (!name.empty()) {
-      // make sure it is a unique name
+    // make sure it is a unique name
     sName = name;
     int i = 0;
     while (sns->Find(sName)) {

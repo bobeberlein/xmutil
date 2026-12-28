@@ -315,6 +315,9 @@ if(XMUTIL_BUILD_TESTS)
     test/mdl/GroupNestingTest.cpp
     test/mdl/GroupDocTest.cpp
     test/mdl/LongNameCaseTest.cpp
+    test/mdl/SectionBannerTest.cpp
+    test/mdl/FirstIfTrueTest.cpp
+    test/mdl/MacroNameConflictTest.cpp
     test/mdl/CorpusRoundTripTest.cpp
     test/mdl/CEntryTest.cpp
     test/mdl/DynamoToMdlTest.cpp

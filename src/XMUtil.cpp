@@ -401,6 +401,90 @@ double AngleFromPoints(double startx, double starty, double pointx, double point
   return 33;
 }
 
+namespace {
+
+void AppendUtf8(std::string &out, unsigned cp) {
+  if (cp < 0x80) {
+    out.push_back(static_cast<char>(cp));
+  } else if (cp < 0x800) {
+    out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+    out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+  } else {
+    out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+    out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+  }
+}
+
+// Length of the well-formed UTF-8 sequence at s[i] (RFC 3629: no overlongs,
+// no surrogates, nothing past U+10FFFF), or 0 when there is none.
+size_t Utf8SequenceLength(const std::string &s, size_t i) {
+  const unsigned char c = static_cast<unsigned char>(s[i]);
+  size_t len;
+  unsigned char lo = 0x80, hi = 0xBF;  // allowed range of the second byte
+  if (c >= 0xC2 && c <= 0xDF)
+    len = 2;
+  else if (c >= 0xE0 && c <= 0xEF) {
+    len = 3;
+    if (c == 0xE0)
+      lo = 0xA0;
+    else if (c == 0xED)
+      hi = 0x9F;
+  } else if (c >= 0xF0 && c <= 0xF4) {
+    len = 4;
+    if (c == 0xF0)
+      lo = 0x90;
+    else if (c == 0xF4)
+      hi = 0x8F;
+  } else
+    return 0;
+  if (i + len > s.size())
+    return 0;
+  for (size_t k = 1; k < len; k++) {
+    const unsigned char t = static_cast<unsigned char>(s[i + k]);
+    if (k == 1 ? (t < lo || t > hi) : (t < 0x80 || t > 0xBF))
+      return 0;
+  }
+  return len;
+}
+
+}  // namespace
+
+std::string ValidXmlText(const std::string &text, int *repaired) {
+  // Windows-1252's 0x80-0x9F; 0 marks the five bytes it leaves undefined.
+  static const unsigned short kCp1252[32] = {0x20AC, 0,      0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+                                             0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0,      0x017D, 0,
+                                             0,      0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+                                             0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0,      0x017E, 0x0178};
+  std::string out;
+  out.reserve(text.size());
+  int count = 0;
+  for (size_t i = 0; i < text.size();) {
+    const unsigned char c = static_cast<unsigned char>(text[i]);
+    if (c < 0x80) {
+      if (c >= 0x20 || c == '\t' || c == '\n' || c == '\r')
+        out.push_back(static_cast<char>(c));
+      else
+        count++;  // a control character XML 1.0 does not allow
+      i++;
+      continue;
+    }
+    const size_t len = Utf8SequenceLength(text, i);
+    if (len) {
+      out.append(text, i, len);
+      i += len;
+      continue;
+    }
+    count++;
+    const unsigned cp = c < 0xA0 ? kCp1252[c - 0x80] : c;  // 0xA0-0xFF are Latin-1 alike
+    AppendUtf8(out, cp ? cp : 0xFFFD);
+    i++;
+  }
+  if (repaired)
+    *repaired = count;
+  return out;
+}
+
 static bool g_ignoreViews = false;
 static bool g_dynamoSections = false;
 static bool g_ignoreGroups = false;
@@ -513,6 +597,12 @@ char *FinishXmile(Model &m, bool isCompact, double xscale, double yscale) {
     LogAll(errs);
     return nullptr;
   }
+  int repaired = 0;
+  xmile = ValidXmlText(xmile, &repaired);
+  if (repaired)
+    log("warning: %d byte(s) of the model text were not UTF-8 or not allowed in XML; read as Windows-1252 or "
+        "dropped\n",
+        repaired);
   return strdup(xmile.c_str());
 }
 

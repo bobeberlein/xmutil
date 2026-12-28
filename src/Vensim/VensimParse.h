@@ -29,12 +29,20 @@ public:
     return mVensimLex.yylex();
   }
   int yyerror(const char *str);
+  // Keeps a skipped equation's message, with the source line it was on, for
+  // the written model (Model::AddTranslationError).
+  void RecordTranslationError(const std::string &what);
   Equation *AddEq(LeftHandSide *lhs, Expression *ex, ExpressionList *exl, int tok);
   Equation *AddTable(LeftHandSide *lhs, Expression *ex, ExpressionTable *table, bool legacy);
   inline SymbolNameSpace *GetSymbolNameSpace(void) {
     return pSymbolNameSpace;
   }
   Variable *InsertVariable(const std::string &name);
+  // The name a macro header declares. A macro named like a builtin (or an
+  // earlier macro) is given a unique name instead, and from then on the
+  // original name means the macro: calls in the model, and the output
+  // variable inside its own body, all resolve to the new name.
+  std::string MacroHeaderName(const std::string &name);
   Variable *FindVariable(const std::string &name);
   Units *InsertUnits(const std::string &name);
   UnitExpression *InsertUnitExpression(Units *u);
@@ -127,6 +135,8 @@ private:
   // last level only, so its owner is found by path, not by name.
   std::map<std::string, ModelGroup *> mGroupsByPath;
   std::vector<MacroFunction *> mMacroFunctions;
+  // Folded original macro name -> the unique name it was given.
+  std::map<std::string, std::string> mMacroRenames;
 };
 
 extern VensimParse *VPObject;

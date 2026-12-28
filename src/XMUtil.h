@@ -105,6 +105,13 @@ XMUTIL_EXPORT char *convert_sip_to_mdl(const char *source, uint32_t len, const c
 void SetVensimReadOptions(bool ignoreViews, bool dynamoSections, bool ignoreGroups = false,
                           bool sectionModules = false);
 
+// Text that is valid UTF-8 and holds only characters XML 1.0 allows: a byte
+// that is not part of a well-formed UTF-8 sequence is read as Windows-1252
+// (old Vensim files are often in that encoding; 0x9C is "oe"), U+FFFD where
+// that code page leaves it undefined, and a control character other than tab,
+// CR and LF is dropped. *repaired, when given, receives how many bytes changed.
+std::string ValidXmlText(const std::string &text, int *repaired = nullptr);
+
 // utility functions
 std::string StringFromDouble(double val);
 // The shortest decimal string that parses back to exactly `val`

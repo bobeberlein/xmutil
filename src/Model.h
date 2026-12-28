@@ -183,6 +183,15 @@ public:
   std::vector<ModelGroup *> &Groups() {
     return vGroups;
   }
+  // What the reader could not translate (a skipped equation, with where it
+  // was). The XMILE writer appends these to the root model's <doc>, so the
+  // record travels with the model rather than only to the console.
+  void AddTranslationError(const std::string &text) {
+    vTranslationErrors.push_back(text);
+  }
+  const std::vector<std::string> &TranslationErrors() const {
+    return vTranslationErrors;
+  }
 
   void SetAsSectors(bool set) {
     bAsSectors = set;
@@ -252,6 +261,7 @@ public:
 private:
   SymbolNameSpace mSymbolNameSpace;
   std::vector<ModelGroup *> vGroups;
+  std::vector<std::string> vTranslationErrors;
   std::vector<View *> vViews;
   std::vector<Variable *> vUnamedVars;
   // std::vector<Equation *>vConstantComps ; // actually just assignment

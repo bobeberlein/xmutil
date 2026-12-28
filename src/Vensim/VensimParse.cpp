@@ -5,6 +5,7 @@
 
 #include "VensimParse.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <set>
@@ -251,6 +252,12 @@ void VensimParse::AddFullEq(Equation *eq, UnitExpression *un) {
   }
 }
 
+void VensimParse::RecordTranslationError(const std::string &what) {
+  int line = 0;
+  const std::string text = mVensimLex.CurrentLineText(&line);
+  _model->AddTranslationError(what + " at line " + std::to_string(line) + ", equation skipped: " + text);
+}
+
 int VensimParse::yyerror(const char *str) {
   mSyntaxError.str = str;
   throw mSyntaxError;
@@ -282,6 +289,7 @@ static std::string compress_whitespace(const std::string &s) {
 
 bool VensimParse::ProcessFile(const std::string &filename, const char *contents, size_t contentsLen) {
   sFilename = filename;
+  mMacroRenames.clear();
 
   if (true) {
     bool noerr = true;
@@ -349,6 +357,7 @@ bool VensimParse::ProcessFile(const std::string &filename, const char *contents,
         log("Error at line %d position %d in file %s\n", mVensimLex.LineNumber(), mVensimLex.Position(),
             sFilename.c_str());
         log(".... skipping the associated variable and looking for the next usable content.\n");
+        RecordTranslationError(e.str);
         pSymbolNameSpace->DeleteAllUnconfirmedAllocations();
         mVensimLex.TakeUnchangeable();  // the failed equation's `==`, if any
         noerr = false;
@@ -356,6 +365,7 @@ bool VensimParse::ProcessFile(const std::string &filename, const char *contents,
           break;
 
       } catch (...) {
+        RecordTranslationError("unreadable content");
         pSymbolNameSpace->DeleteAllUnconfirmedAllocations();
         mVensimLex.TakeUnchangeable();  // the failed equation's `==`, if any
         noerr = false;
@@ -556,6 +566,15 @@ Variable *VensimParse::InsertVariable(const std::string &rawName) {
     globalReference = !name.empty();
     if (!globalReference)
       name = rawName;
+  }
+  if (!mMacroRenames.empty()) {
+    std::string *canon = SymbolNameSpace::ToLowerSpace(name);
+    auto it = mMacroRenames.find(*canon);
+    delete canon;
+    // Only where the renamed macro (or, in its body, its output) is visible:
+    // another macro's namespace still has the builtin under the old name.
+    if (it != mMacroRenames.end() && pSymbolNameSpace->Find(it->second))
+      name = it->second;
   }
   Variable *var = static_cast<Variable *>(pSymbolNameSpace->Find(name));
   if (var && var->isType() != Symtype_Variable && var->isType() != Symtype_Function) {
@@ -764,6 +783,17 @@ Expression *VensimParse::LookupExpression(ExpressionVariable *var, ExpressionLis
       return lk;
     }
   }
+  // FIRST IF TRUE is the older spelling of IF THEN ELSE (Forrester's EconDyn
+  // models use it throughout), so read it as that function.
+  if (args->Length() == 3) {
+    std::string *canon = SymbolNameSpace::ToLowerSpace(var->GetVariable()->GetName());
+    bool isFirstIfTrue = *canon == "first if true";
+    delete canon;
+    // Every namespace, a macro's included, has the builtins (ReadyFunctions).
+    Symbol *ite = isFirstIfTrue ? pSymbolNameSpace->Find("IF THEN ELSE") : nullptr;
+    if (ite && ite->isType() == Symtype_Function)
+      return FunctionExpression(static_cast<Function *>(ite), args);
+  }
   // really an error so we use uknown function
   const std::string &name = var->GetVariable()->GetName();
   Function *f = new UnknownFunction(new SymbolNameSpace(), name, args->Length());
@@ -795,6 +825,25 @@ void VensimParse::MacroStart() {
   pSymbolNameSpace = new SymbolNameSpace();  // local name space for macro variables and macro name - macro name will go
                                              // into the main name space on close
   ReadyFunctions();                          // against this new name space - somewhat duplicative
+}
+
+std::string VensimParse::MacroHeaderName(const std::string &name) {
+  SymbolNameSpace *mainNs = mInMacro ? pMainSymbolNameSpace : pSymbolNameSpace;
+  Symbol *existing = mainNs->Find(name);
+  if (!existing || existing->isType() != Symtype_Function)
+    return name;
+  std::string unique;
+  for (int i = 1;; i++) {
+    unique = name + "_" + std::to_string(i);
+    if (!mainNs->Find(unique) && !pSymbolNameSpace->Find(unique))
+      break;
+  }
+  std::string *canon = SymbolNameSpace::ToLowerSpace(name);
+  mMacroRenames[*canon] = unique;
+  delete canon;
+  log("Macro %s has the name of a builtin function; it is written as %s and every use of %s refers to it\n",
+      name.c_str(), unique.c_str(), name.c_str());
+  return unique;
 }
 
 void VensimParse::MacroExpression(Variable *name, ExpressionList *margs) {
@@ -900,6 +949,22 @@ bool ParseSectionNumber(const std::string &text, std::string &module, std::strin
   return true;
 }
 
+// A banner may list several sections of module N in a row, only the last of
+// which has equations under it ("0.3 INDEXED PLOTTING MACRO 0.4 LOGARITHM ...
+// 0.13 FACTORS AND SECTORS"). Move section/rest on to the last " N.M " in
+// rest, if any.
+void TakeLastSection(const std::string &module, std::string &section, std::string &rest) {
+  const std::string mark = module + ".";
+  for (size_t p = rest.rfind(mark); p != std::string::npos && p > 0; p = rest.rfind(mark, p - 1)) {
+    std::string m, s, r;
+    if (rest[p - 1] == ' ' && ParseSectionNumber(rest.substr(p), m, s, r) && m == module && !s.empty()) {
+      section = s;
+      rest = r;
+      return;
+    }
+  }
+}
+
 }  // namespace
 
 // Forrester's EconDyn models number their sections the way the DYNAMO
@@ -939,7 +1004,12 @@ bool VensimParse::ApplySectionBanner(bool dynamoBanner) {
       return true;
     }
   }
-  ModelGroup *sector = new ModelGroup(rest.empty() ? module + "." + section : rest, owner);
+  TakeLastSection(module, section, rest);
+  // A group name becomes a module name, and a connect splits "Module.x" at
+  // the first '.', so none may remain in the title ("U.S. TRADE").
+  std::string title = rest.empty() ? "Section " + module + "-" + section : rest;
+  std::replace(title.begin(), title.end(), '.', '-');
+  ModelGroup *sector = new ModelGroup(title, owner);
   sector->bSector = !bSectionModules;
   sector->sComment = module + "." + section;
   _model->Groups().push_back(sector);

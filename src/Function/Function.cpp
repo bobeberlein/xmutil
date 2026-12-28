@@ -223,13 +223,21 @@ void FunctionElmCount::OutputComputable(ContextInfo *info, ExpressionList *arg) 
 }
 
 void FunctionTimeBase::OutputComputable(ContextInfo *info, ExpressionList *arg) {
+  // TIME BASE(a, b) is (a + b * TIME). The whole sum is parenthesized so it
+  // keeps its meaning as an operand (`x * TIME BASE(a, b)`); b only when it
+  // is not a single number or name.
   if (arg->Length() == 2) {
-    Expression *exp1 = arg->GetExp(0);
-    exp1->OutputComputable(info);
-    *info << " + (";
+    *info << "(";
+    arg->GetExp(0)->OutputComputable(info);
+    *info << " + ";
     Expression *exp2 = arg->GetExp(1);
+    const bool simple = exp2->GetType() == EXPTYPE_Variable || exp2->GetType() == EXPTYPE_Number;
+    if (!simple)
+      *info << "(";
     exp2->OutputComputable(info);
-    *info << ") * Time";
+    if (!simple)
+      *info << ")";
+    *info << " * TIME)";
   } else {
     Function::OutputComputable(info, arg);
   }

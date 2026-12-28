@@ -239,6 +239,35 @@ std::string XMILEGenerator::Print(bool is_compact, std::vector<std::string> &err
     root->InsertEndChild(macro);
   }
 
+  // Equations the reader had to skip are recorded in the root model's <doc>,
+  // so whoever opens the translation (in Stella, say) sees what is missing.
+  if (!_model->TranslationErrors().empty()) {
+    tinyxml2::XMLElement *rootModel = nullptr;
+    for (tinyxml2::XMLElement *m = root->FirstChildElement("model"); m; m = m->NextSiblingElement("model")) {
+      if (!m->Attribute("name")) {
+        rootModel = m;
+        break;
+      }
+    }
+    if (!rootModel)
+      rootModel = root->FirstChildElement("model");
+    if (rootModel) {
+      std::string text = "Translation errors: xmutil could not read these equations and left them out.";
+      for (const std::string &error : _model->TranslationErrors())
+        text += "\n" + error;
+      tinyxml2::XMLElement *xdoc = rootModel->FirstChildElement("doc");
+      if (xdoc) {
+        const char *was = xdoc->GetText();
+        if (was && *was)
+          text = std::string(was) + "\n\n" + text;
+      } else {
+        xdoc = doc.NewElement("doc");
+        rootModel->InsertFirstChild(xdoc);
+      }
+      xdoc->SetText(text.c_str());
+    }
+  }
+
   tinyxml2::XMLPrinter printer{nullptr, is_compact};
   if (!doc.Accept(&printer)) {
     if (doc.ErrorStr()) {
